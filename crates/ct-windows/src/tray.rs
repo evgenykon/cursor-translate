@@ -15,8 +15,8 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, ShellExecuteW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    Shell_NotifyIconGetRect, Shell_NotifyIconW, ShellExecuteW, NIF_ICON, NIF_INFO, NIF_MESSAGE,
+    NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
@@ -35,6 +35,9 @@ const CMD_EXIT: usize = 3;
 static HWND_GLOBAL: AtomicIsize = AtomicIsize::new(0);
 static ON_TRIGGER: Mutex<Option<Box<dyn Fn() + Send + Sync>>> = Mutex::new(None);
 static LOG_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// Последний известный прямоугольник иконки в трее: оболочка может отдавать его
+/// не всегда (например, возвращать пустой), поэтому запоминаем удачный ответ.
+static ICON_RECT_CACHE: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 
 thread_local! {
     static HOTKEY_SPEC: RefCell<String> = const { RefCell::new(String::new()) };
@@ -99,6 +102,39 @@ pub fn notify(title: &str, body: &str) {
     unsafe {
         let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
     }
+}
+
+/// Прямоугольник иконки в трее (l, t, r, b), если оболочка его сообщает.
+/// У стандартного Explorer это позиция иконки в панели задач; у сторонних
+/// оболочек может вернуться ошибка — тогда `None`.
+pub fn icon_rect() -> Option<(i32, i32, i32, i32)> {
+    let raw = HWND_GLOBAL.load(Ordering::SeqCst);
+    if raw == 0 {
+        return None;
+    }
+    let ident = NOTIFYICONIDENTIFIER {
+        cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
+        hWnd: HWND(raw as *mut core::ffi::c_void),
+        uID: TRAY_ICON_ID,
+        guidItem: windows::core::GUID::zeroed(),
+    };
+    let fresh = unsafe {
+        match Shell_NotifyIconGetRect(&ident) {
+            Ok(r) if r.right > r.left && r.bottom > r.top => Some((r.left, r.top, r.right, r.bottom)),
+            Ok(_) => None,
+            Err(e) => {
+                ct_core::logging::info(&format!("Shell_NotifyIconGetRect: {e}"));
+                None
+            }
+        }
+    };
+    if let Ok(mut cache) = ICON_RECT_CACHE.lock() {
+        if let Some(rect) = fresh {
+            *cache = Some(rect);
+        }
+        return fresh.or(*cache);
+    }
+    fresh
 }
 
 /// `true` — этот процесс первый; `false` — копия уже запущена.
@@ -186,6 +222,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_HOTKEY => {
+            ct_core::logging::info(&format!(
+                "WM_HOTKEY wparam={} lparam={}",
+                wparam.0, lparam.0
+            ));
             if wparam.0 == HOTKEY_ID as usize {
                 trigger();
             }
@@ -263,6 +303,14 @@ pub fn run(
             "трей запущен: хоткей {}, иконка добавлена",
             parsed.display()
         ));
+        match icon_rect() {
+            Some((l, t, r, b)) => ct_core::logging::info(&format!(
+                "иконка трея: ({l},{t})–({r},{b})"
+            )),
+            None => ct_core::logging::info(
+                "оболочка не сообщает координаты иконки трея — облачко встанет в правый нижний угол",
+            ),
+        }
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {

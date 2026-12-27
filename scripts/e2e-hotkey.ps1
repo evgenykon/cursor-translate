@@ -1,9 +1,9 @@
-# E2E-проверка M0: трей → хоткей Ctrl+Alt+T → захват выделенного (UIA) → перевод OpenRouter.
+# E2E-проверка M0: трей → хоткей Ctrl+Alt+Space → захват выделенного (UIA) → перевод OpenRouter.
 #
 # Что делает:
 #   1. Запускает release-сборку cursor-translate.exe с изолированным CURSOR_TRANSLATE_HOME.
 #   2. Открывает Chrome с scripts/e2e-page.html (абзац выделен скриптом), жмёт Ctrl+A.
-#   3. Кладёт в буфер маркер и шлёт Ctrl+Alt+T через keybd_event.
+#   3. Кладёт в буфер маркер и шлёт Ctrl+Alt+Space через keybd_event.
 #   4. Ждёт перевод и печатает лог приложения; проверяет, что буфер не изменился.
 #
 # Требования: Windows, Chrome, запуск из интерактивной сессии (нужен рабочий стол).
@@ -58,10 +58,10 @@ Press 0x41   # 'A' = Ctrl+A: выделить весь текст страниц
 Start-Sleep -Milliseconds 400
 Set-Clipboard -Value "SENTINEL-E2E"
 
-# Ctrl+Alt+T
+# Ctrl+Alt+Space
 [E2E]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 50
 [E2E]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 50
-Press 0x54
+Press 0x20   # VK_SPACE
 [E2E]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 50
 [E2E]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
 

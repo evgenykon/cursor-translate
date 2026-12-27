@@ -76,6 +76,7 @@ fn cmd_capture(args: &[String]) -> i32 {
                 Some(text) => Ok(ct_windows::capture::Capture {
                     text,
                     source: ct_windows::capture::Source::Clipboard,
+                    rect: None,
                 }),
                 None => Err("Не удалось получить выделенный текст через Ctrl+C".to_string()),
             }
@@ -85,6 +86,9 @@ fn cmd_capture(args: &[String]) -> i32 {
         match result {
             Ok(cap) => {
                 println!("source: {}", cap.source.as_str());
+                if let Some(r) = cap.rect {
+                    println!("rect: {},{} {}x{}", r.left, r.top, r.width(), r.height());
+                }
                 println!("text: {}", cap.text);
                 0
             }
@@ -115,20 +119,16 @@ mod tray_app {
     }
 
     impl Engine {
-        fn translate(&self, text: &str) -> Result<Translation, TranslateError> {
+        fn translate(
+            &self,
+            text: &str,
+            on_delta: &mut dyn FnMut(&str),
+        ) -> Result<Translation, TranslateError> {
             match self {
-                Engine::Ready(t) => t.translate(text, None, &mut |_delta| {}),
+                Engine::Ready(t) => t.translate(text, None, on_delta),
                 Engine::NoKey(msg) => Err(TranslateError(msg.clone())),
             }
         }
-    }
-
-    fn short(text: &str, max_chars: usize) -> String {
-        if text.chars().count() <= max_chars {
-            return text.to_string();
-        }
-        let cut: String = text.chars().take(max_chars).collect();
-        format!("{cut}…")
     }
 
     pub fn run() {
@@ -140,6 +140,12 @@ mod tray_app {
         if !ct_windows::tray::acquire_single_instance("Local\\CursorTranslate") {
             logging::warn("уже запущена другая копия — выхожу");
             return;
+        }
+        // Окно облачка создаётся в этом же потоке до входа в цикл сообщений.
+        if ct_windows::popup::init() {
+            logging::info("окно облачка создано");
+        } else {
+            logging::error("не удалось создать окно облачка — переводы будут только в логе");
         }
 
         let engine = Arc::new(match Translator::new(cfg.clone()) {
@@ -187,8 +193,9 @@ mod tray_app {
             Ok(c) => c,
             Err(e) => {
                 logging::error(&format!("захват: {e}"));
-                ct_windows::tray::set_tooltip("Cursor Translate — нет выделенного текста");
-                ct_windows::tray::notify("Cursor Translate", &e);
+                let tray_target = ct_windows::tray::icon_rect();
+                ct_windows::popup::show_loading("", cfg.popup_width, tray_target);
+                ct_windows::popup::set_error(&e);
                 return;
             }
         };
@@ -198,23 +205,24 @@ mod tray_app {
             started.elapsed().as_millis(),
             capture.text
         ));
-        ct_windows::tray::set_tooltip("Cursor Translate — перевожу…");
-        match engine.translate(&capture.text) {
+
+        // Облачко показываем сразу — в момент отправки текста в модель.
+        let tray_target = ct_windows::tray::icon_rect();
+        ct_windows::popup::show_loading(&capture.text, cfg.popup_width, tray_target);
+        let result = engine.translate(&capture.text, &mut |delta| {
+            ct_windows::popup::append_delta(delta);
+        });
+        match result {
             Ok(tr) => {
+                ct_windows::popup::set_done();
                 logging::info(&format!(
                     "перевод[{}] ttft {:.2}s всего {:.2}s: {}",
                     tr.model, tr.ttft_s, tr.total_s, tr.text
                 ));
-                ct_windows::tray::set_tooltip(&format!(
-                    "Cursor Translate — {}",
-                    short(&tr.text, 60)
-                ));
-                ct_windows::tray::notify("Cursor Translate", &short(&tr.text, 200));
             }
             Err(e) => {
                 logging::error(&format!("перевод: {e}"));
-                ct_windows::tray::set_tooltip("Cursor Translate — ошибка перевода");
-                ct_windows::tray::notify("Cursor Translate", &short(&e.0, 200));
+                ct_windows::popup::set_error(&e.0);
             }
         }
     }

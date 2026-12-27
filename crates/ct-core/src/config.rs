@@ -6,7 +6,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Глобальная горячая клавиша, например `Ctrl+Alt+T`.
+    /// Глобальная горячая клавиша, например `Ctrl+Alt+Space`.
     pub hotkey: String,
     /// `auto` (кириллица → English, иначе → Russian), `ru` или `en`.
     pub target_lang: String,
@@ -27,7 +27,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            hotkey: "Ctrl+Alt+T".into(),
+            hotkey: "Ctrl+Alt+Space".into(),
             target_lang: "auto".into(),
             models: vec![
                 "nvidia/nemotron-3.5-super-vl:free".into(),

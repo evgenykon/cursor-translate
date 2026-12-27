@@ -160,6 +160,14 @@ mod tests {
     }
 
     #[test]
+    fn parses_ctrl_alt_space() {
+        let hk = parse("Ctrl+Alt+Space").unwrap();
+        assert!(hk.ctrl && hk.alt);
+        assert_eq!(hk.vk, 0x20);
+        assert_eq!(hk.display(), "Ctrl+Alt+SPACE");
+    }
+
+    #[test]
     fn parses_function_key_and_space() {
         assert_eq!(parse("Ctrl+Shift+F5").unwrap().vk, 0x74);
         assert_eq!(parse("Alt+Space").unwrap().vk, 0x20);

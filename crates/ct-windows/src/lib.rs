@@ -1,5 +1,5 @@
-//! Windows-часть Cursor Translate: трей, горячая клавиша, захват выделенного текста.
-//! Попап (M1) появится в `popup`.
+//! Windows-часть Cursor Translate: трей, горячая клавиша, захват выделенного текста,
+//! облачко с переводом у курсора.
 
 #[cfg(windows)]
 pub mod capture;
@@ -7,5 +7,7 @@ pub mod capture;
 pub mod clipboard;
 #[cfg(windows)]
 pub mod hotkey;
+#[cfg(windows)]
+pub mod popup;
 #[cfg(windows)]
 pub mod tray;
