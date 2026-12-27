@@ -1,0 +1,15 @@
+[package]
+name = "ct-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "cursor-translate"
+path = "src/main.rs"
+
+[dependencies]
+ct-core = { path = "../ct-core" }
+
+[target.'cfg(windows)'.dependencies]
+ct-windows = { path = "../ct-windows" }

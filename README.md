@@ -26,6 +26,7 @@
 | Ключ | `api_key` из `%APPDATA%\CursorTranslate\config.json`; при отсутствии — `OPENROUTER_API_KEY`, затем `%APPDATA%\OpenRouterTray\config.json` | отдельный ключ не обязателен, в репо ничего не хранится |
 | Попап | оригинал мелко серым + перевод крупно | выбрано пользователем |
 | Настройки | `%APPDATA%\CursorTranslate\config.json` | секреты только локально (DPAPI как в `my-books`) |
+| Длина текста | до **200 символов** (`max_chars`) | выбрано пользователем 28.12.2026: длинные куски не переводим, обрезаем с «…» |
 
 ## Проверено в сессии (28.12.2026, ключ из openrouter-tray)
 
@@ -57,7 +58,29 @@
 - Для сравнения: Google free отдавал 0.1–0.9 с, но `client=gtx` получал 429 с
   этого IP. Оставлен как возможный быстрый фолбэк в «Открытых вопросах».
 
+## M0 — сделано (28.12.2026)
+
+Работает без GUI-попапа: трей → `Ctrl+Alt+T` → захват (UIA → Ctrl+C) → перевод
+OpenRouter → лог, подсказка и тост у иконки в трее.
+
+- Крейты: `ct-core` (конфиг, язык, OpenRouter-клиент с ротацией и cooldown, лог),
+  `ct-windows` (трей на `Shell_NotifyIconW`, `RegisterHotKey`, UIA, буфер),
+  `ct-app` (бинарь `cursor-translate`).
+- Проверки, которые прошли на этой машине:
+  - `cargo test` — 8 unit-тестов (парсер хоткея, направление языка, обрезка до 200, кэш).
+  - `cursor-translate --translate "…" --to ru` → `model: nvidia/nemotron-3.5-super-vl:free,
+    ttft 3.88 s, total 5.12 s` + перевод.
+  - `scripts/e2e-hotkey.ps1`: Chrome с выделенным абзацем, `Ctrl+Alt+T` через
+    `keybd_event` → лог: `нажата горячая клавиша` → `захват[uia] за 35 мс: …` →
+    `перевод[nvidia/nemotron-3.5-super-vl:free] ttft 3.95s всего 4.86s: …`,
+    буфер обмена не изменился (`clipboard_untouched=True`).
+  - WinForms TextBox (UIA TextPattern недоступен) → `source: clipboard`, текст
+    захвачен, буфер восстановлен.
+  - Второй запуск экземпляра → `уже запущена другая копия — выхожу`.
+  - 200 символов: текст из 10 предложений обрезан с «…» и переведён.
+
 ## Поток и модули
+
 
 ```
 hotkey (RegisterHotKey)  ──►  capture  ──►  translate  ──►  popup
@@ -75,13 +98,21 @@ hotkey (RegisterHotKey)  ──►  capture  ──►  translate  ──►  po
 
 ### Захват выделенного (Windows)
 
-1. **UI Automation**: `CUIAutomation` → элемент под фокусом → `TextPattern.GetSelection()`
-   → `GetText()`. Не трогает буфер, работает в Chromium/Edge, Word, Win32 Edit,
-   большинстве UWP. Быстро (~10–30 мс).
+1. **UI Automation** (проверено на Chrome и WinForms-TextBox):
+   - `GetFocusedElement()` → `GetCurrentPatternAs(UIA_TextPatternId)` → `GetSelection()`;
+     работает в EDIT/RICHEDIT/Notepad/Word, где TextPattern есть у сфокусированного элемента.
+   - Важно: в **Chromium/Electron** `GetFocusedElement()` возвращает Pane окна
+     (`Chrome_WidgetWin_1`), а не документ, и TextPattern у него нет. Поэтому второй шаг:
+     `ElementFromHandle(GetForegroundWindow())` → `FindFirst(Descendants, ControlType ==
+     Document)` → `TextPattern.GetSelection()`. Это и даёт выделенный текст страницы.
+   - Третий шаг — `FindFirst(Descendants, IsTextPatternAvailable == true)` для прочих
+     приложений. Буфер не трогается, ~35 мс.
 2. **Fallback — Ctrl+C**: сохранить текущий буфер (CF_UNICODETEXT), `SendInput`
-   Ctrl+C в активное окно, подождать 50–150 мс, прочитать буфер, вернуть старый.
-   Не срабатывает в окнах, запущенных от админа, если тулза не elevation.
-3. **Нет текста** (игры, картинки, сканы) → в попапе «Не удалось получить текст».
+   Ctrl+C в активное окно, подождать 50–150 мс по `GetClipboardSequenceNumber()`,
+   прочитать буфер, вернуть старый. Сработал на WinForms TextBox (там UIA TextPattern
+   недоступен). Не срабатывает в окнах от админа, если тулза не elevation.
+3. **Нет текста** (игры, картинки, сканы) → в логе и тосте «Не удалось получить
+   выделенный текст».
 
 Позиция попапа: `GetCursorPos()` в момент нажатия клавиши; смещение (+14, +18);
 если не влезает — разворот влево/вверх; ширина 320–460 px по длине текста.
@@ -120,17 +151,16 @@ hotkey (RegisterHotKey)  ──►  capture  ──►  translate  ──►  po
   `Запускать при входе`, `Выход`.
 - `config.json`: `hotkey`, `target_lang` (`auto`), `models` (список `:free`),
   `reasoning_effort` (`minimal`), `max_tokens` (800), `cooldown_s` (60),
-  `max_chars` (3000), `timeout_ms`, `popup_width`, `api_key` (если нет — берётся
+  `max_chars` (200), `timeout_ms`, `popup_width`, `api_key` (если нет — берётся
   из окружения/`openrouter-tray`).
 - Однократный запуск (`Local\CursorTranslate` mutex), лог в
   `%APPDATA%\CursorTranslate\logs\app.log` (ротация).
 
 ## Вехи
 
-**M0 — каркас захвата (Windows).** Бинарник: трей, глобальный хоткей, захват
-выделенного (UIA → Ctrl+C), перевод через OpenRouter в лог/трей-тост.
-*Готово:* выделил предложение в Chrome и в Word, нажал Ctrl+Alt+T → в логе
-корректный оригинал и перевод; буфер обмена после этого не изменился.
+**M0 — каркас захвата (Windows).** ✅ сделано (см. раздел выше). Бинарник: трей,
+глобальный хоткей, захват выделенного (UIA → Ctrl+C), перевод через OpenRouter в
+лог/трей-тост.
 
 **M1 — попап у курсора.** Окно `NOACTIVATE`, позиция у курсора, оригинал+перевод
 стримом, ротация моделей + cooldown, кэш, конфиг, автозапуск.
@@ -139,8 +169,8 @@ hotkey (RegisterHotKey)  ──►  capture  ──►  translate  ──►  po
 Блокноте, Esc закрывает.
 
 **M2 — надёжность.** Захват в PDF-читалке, Electron-приложении, терминале;
-длинный текст (>3000 символов) — обрезка с пометкой; настройка хоткея; лог без
-падений; проверка на 5+ приложениях.
+длинный текст (>200 символов, `max_chars`) — обрезка с пометкой (уже есть);
+настройка хоткея; лог без падений; проверка на 5+ приложениях.
 
 **M3 — упаковка и релиз (Windows).** Портативный zip + автозапуск, CI-релиз по
 тегу `vX.Y.Z` (exe + zip), проверка установки на чистом профиле.
@@ -193,6 +223,13 @@ runner), dmg/zip в релизе.
 - Локально (Windows): `cargo +stable-x86_64-pc-windows-gnu build` — MSVC-линковка
   на этой машине ломается из-за MSYS `link` в PATH; в CI `windows-latest`
   собирает MSVC.
-- Headless-проверка без GUI: `ct-app --translate "Hello world" --to ru` печатает
-  перевод, какая модель ответила и время до первого токена.
+- Headless-проверка без GUI: `cursor-translate --translate "Hello world" --to ru`
+  печатает перевод, какая модель ответила и время до первого токена;
+  `--capture [--clipboard]` — что захватилось в активном окне и каким путём.
+- E2E-проверка трея и хоткея: `powershell -NoProfile -ExecutionPolicy Bypass
+  -File scripts\e2e-hotkey.ps1` (нужен Chrome и интерактивный рабочий стол).
+  Хоткей в тесте шлётся через `keybd_event`/`MapVirtualKey`, а не через
+  `SendKeys` — `SendKeys` не срабатывает для `Ctrl+Alt+T` в этой связке.
+- Лог приложения: `%APPDATA%\CursorTranslate\logspp.log` (переопределяется
+  переменной `CURSOR_TRANSLATE_HOME` — так тесты не трогают реальные настройки).
 - Плановые заметки — в Obsidian (`Projects/IT/Cursor Translate/План.md`).

@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>CT Browser</title></head>
+<body style="font-size:22px">
+<p id="p">The quick brown fox jumps over the lazy dog. Select this paragraph in a real browser window.</p>
+<script>
+  window.onload = () => {
+    const range = document.createRange();
+    range.selectNodeContents(document.getElementById('p'));
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.getElementById('p').focus();
+  };
+</script>
+</body>
+</html>
